@@ -1,5 +1,8 @@
-// Bilibili — plugin de Bilibili para Kino v1.6.4
+// Bilibili — plugin de Bilibili para Kino v1.6.5
 // Integración completa con login real unificado y WBI a prueba de fallos.
+// v1.6.5: icono del repo conectado en el manifiesto; track/segments al contrato real
+// de Kino (evento con posición y duración, sesión recordada en resolve); subtítulos
+// de China convertidos a VTT propio (apiVersion 25) porque "json" no es formato válido.
 
 const API = "https://api.bilibili.com";
 const WEB = "https://www.bilibili.com";
@@ -10,6 +13,7 @@ const INTL_WEB = "https://www.bilibili.tv";
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
 const INTL_UA = "Mozilla/5.0 (Linux; Android 13; SM-G998B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Mobile Safari/537.36";
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const SESION_TTL_MS = 30 * 60 * 1000;
 
 // ---------------------------------------------------------------------------
 // Utilidades Generales
@@ -55,6 +59,26 @@ function readCache(key) {
     if (Date.now() - obj.ts > CACHE_TTL_MS) return null;
     return obj.items;
   } catch { return null; }
+}
+
+// Sesión de reproducción: el último ref resuelto, para track/segments/subtitles
+// (el contrato de Kino pasa evento/query, nunca el ref nuestro).
+function rememberSesion(ref) {
+  try { kino.storage.set("sesionRef", JSON.stringify({ ref: String(ref), ts: Date.now() }), { ttlMs: SESION_TTL_MS }); } catch {}
+}
+function refDeSesion() {
+  try {
+    const raw = kino.storage.get("sesionRef");
+    if (!raw) return null;
+    const o = JSON.parse(raw);
+    if (!o || !o.ref || !o.ts) return null;
+    if (Date.now() - o.ts > SESION_TTL_MS) return null;
+    return String(o.ref);
+  } catch { return null; }
+}
+function esRefInternacional(ref) {
+  const s = String(ref || "");
+  return s.startsWith("e:") || s.startsWith("v:") || s.startsWith("s:");
 }
 
 function writeCache(key, items, cap) {
@@ -435,17 +459,44 @@ function streamFromPlay(d, realBvid) {
   return null;
 }
 
+function vttTime(sec) {
+  const n = Number(sec) || 0;
+  const h = Math.floor(n / 3600), m = Math.floor((n % 3600) / 60), s = Math.floor(n % 60);
+  const ms = Math.round((n - Math.floor(n)) * 1000);
+  const p = (x, w) => String(x).padStart(w, "0");
+  return p(h, 2) + ":" + p(m, 2) + ":" + p(s, 2) + "." + p(Math.min(ms, 999), 3);
+}
+function jsonToVtt(data) {
+  const rows = Array.isArray(data) ? data : (data && data.body) || [];
+  const out = ["WEBVTT", ""];
+  for (const r of rows) {
+    if (!r) continue;
+    const txt = String(r.content || "").replace(/\s+/g, " ").trim();
+    if (!txt) continue;
+    out.push(vttTime(r.from) + " --> " + vttTime(r.to));
+    out.push(txt);
+    out.push("");
+  }
+  return out.length > 3 ? out.join("\n") : "";
+}
+
 async function cnSubtitles(bvid, cid) {
   try {
     const data = await getJson(API + "/x/player/v2?bvid=" + bvid + "&cid=" + cid);
     const subs = data.data?.subtitle?.subtitles || [];
     const out = [];
-    for (const sub of subs) {
-      if (sub.subtitle_url && sub.lan) {
-        let u = sub.subtitle_url;
-        if (u.startsWith("//")) u = "https:" + u;
-        out.push({ lang: sub.lan, url: u, format: "json" });
-      }
+    // Kino solo acepta vtt/srt: traemos el JSON de Bilibili y lo convertimos a VTT propio
+    // (apiVersion 25, texto dentro del stream). Máximo 2 pistas para no comer el presupuesto.
+    for (const sub of subs.slice(0, 2)) {
+      if (!sub.subtitle_url || !sub.lan) continue;
+      let u = sub.subtitle_url;
+      if (u.startsWith("//")) u = "https:" + u;
+      try {
+        const r = await kino.fetch(u, { headers: baseHeaders({ Referer: WEB + "/" }), timeoutMs: 8000 });
+        if (!r.ok) continue;
+        const vtt = jsonToVtt(JSON.parse(r.text()));
+        if (vtt) out.push({ lang: sub.lan, format: "vtt", text: vtt });
+      } catch (e) {}
     }
     return out;
   } catch (e) { return []; }
@@ -494,22 +545,42 @@ async function cnResolve(ref) {
   throw kino.error("unavailable", "no stream", { userMessage: t("No se pudo reproducir.", "Could not play.") });
 }
 
-export async function track(ref, action) {
+export async function track(event) {
   if (!sessdata() || !biliJct()) return;
   if (String(kino.config.get("trakt_sync") || "true") === "false") return;
-  
-  const s = String(ref);
-  const id = s.includes(":") ? s.split(":")[1] : s;
-  const isEp = s.startsWith("e:");
-  
-  if (!isEp && action === "progress") {
-    try {
-      const view = await getJson(API + "/x/web-interface/view?bvid=" + id);
-      const cid = view.data.cid;
-      const body = new URLSearchParams({ bvid: id, cid: cid, progress: 10, csrf: biliJct() });
-      await kino.fetch(API + "/x/v2/history/report", { method: "POST", headers: baseHeaders({ "Content-Type": "application/x-www-form-urlencoded" }), body: body.toString() });
-    } catch (e) {}
-  }
+
+  // Contrato real de Kino (apiVersion 7): track(event) con UN evento que trae
+  // type/positionMs/durationMs, pero nunca nuestro ref; lo sacamos de la sesión.
+  try {
+    const ev = event || {};
+    const ref = refDeSesion();
+    if (!ref || esRefInternacional(ref)) return; // internacional: sin API de progreso por ahora
+    const id = ref;
+
+    let sec = 0;
+    if (ev.type === "watched") {
+      sec = Math.max(1, Math.round((ev.durationMs || 0) / 1000));
+    } else {
+      const posMs = ev.positionMs || (ev.progress && ev.durationMs ? ev.progress * ev.durationMs : 0);
+      sec = Math.round((posMs || 0) / 1000);
+    }
+    if (!sec || sec < 1) return;
+
+    if (ev.type !== "watched" && ev.type !== "stop") {
+      let last = 0;
+      try { last = Number(kino.storage.get("lastTrackTs")) || 0; } catch {}
+      if (Date.now() - last < 20000) return;
+      try { kino.storage.set("lastTrackTs", String(Date.now())); } catch {}
+    }
+
+    const view = await getJson(API + "/x/web-interface/view?bvid=" + encodeURIComponent(id));
+    const cid = view.data && view.data.cid;
+    if (!cid) return;
+    const durSec = ev.durationMs ? Math.round(ev.durationMs / 1000) : 0;
+    const progress = durSec ? Math.min(sec, durSec) : sec;
+    const body = new URLSearchParams({ bvid: id, cid: String(cid), progress: String(progress), csrf: biliJct() });
+    await kino.fetch(API + "/x/v2/history/report", { method: "POST", headers: baseHeaders({ "Content-Type": "application/x-www-form-urlencoded" }), body: body.toString() });
+  } catch (e) {}
 }
 
 // ---------------------------------------------------------------------------
@@ -798,10 +869,12 @@ async function intlResolve(kind, id) {
 // ---------------------------------------------------------------------------
 // Funciones de Kino v26
 // ---------------------------------------------------------------------------
-export async function segments(ref) {
-  const id = String(ref).includes(":") ? String(ref).split(":")[1] : String(ref);
+export async function segments(query) {
+  // Contrato real de Kino (apiVersion 7): segments(query) con kind/ids, nunca nuestro ref.
+  const ref = refDeSesion();
+  if (!ref || esRefInternacional(ref)) return { intro: null, outro: null };
   try {
-    const data = await getJson(API + "/x/player/v2?bvid=" + id);
+    const data = await getJson(API + "/x/player/v2?bvid=" + encodeURIComponent(ref));
     const points = data.data?.view_points || [];
     const intro = points.find(p => p.type === 1);
     const outro = points.find(p => p.type === 2);
@@ -821,7 +894,11 @@ export async function download(ref) {
   return { url: stream.url, filename: `bilibili_${String(ref).replace(/:/g, "_")}.mp4`, headers: stream.headers };
 }
 
-export async function subtitles(ref) { return []; }
+export async function subtitles(arg) {
+  // Contrato real de Kino: subtitles(arg) con kind/title/languages; los subtítulos
+  // de China ya viajan dentro del stream (VTT propio), así que aquí no hay nada extra.
+  return [];
+}
 
 export async function categories() {
   return [
@@ -932,7 +1009,10 @@ export async function episodes(ref) {
 
 export async function resolve(ref) {
   const s = String(ref || "");
-  if (s.startsWith("e:")) return intlResolve("e", s.slice(2));
-  if (s.startsWith("v:")) return intlResolve("v", s.slice(2));
-  return cnResolve(s);
+  let stream;
+  if (s.startsWith("e:")) stream = await intlResolve("e", s.slice(2));
+  else if (s.startsWith("v:")) stream = await intlResolve("v", s.slice(2));
+  else stream = await cnResolve(s);
+  rememberSesion(s);
+  return stream;
 }
