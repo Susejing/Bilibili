@@ -1,28 +1,94 @@
 {
   "id": "bilibili",
   "name": "Bilibili",
-  "version": "0.6.1",
-  "apiVersion": 6,
+  "version": "1.6.3",
+  "apiVersion": 26,
   "entry": "plugin.js",
-  "description": "Busca y explora videos de Bilibili. La reproducción puede requerir VPN fuera de Asia.",
+  "description": "Bilibili con login real, WBI seguro, fondo personalizado y múltiples secciones.",
   "author": "Susejing",
   "homepage": "https://github.com/Susejing/kino-plugin-bilibili",
   "hosts": [
     "api.bilibili.com",
     "www.bilibili.com",
     "*.bilibili.com",
-    "*.bilivideo.com"
+    "*.bilivideo.com",
+    "api.bilibili.tv",
+    "www.bilibili.tv",
+    "*.bilibili.tv",
+    "*.akamaized.net",
+    "passport.bilibili.com"
   ],
   "streamHosts": "any",
-  "capabilities": ["search", "home", "resolve"],
-  "color": "#FB7299",
+  "capabilities": [
+    "search", "home", "browse", "episodes", "resolve", 
+    "subtitles", "segments", "tracking", "playlists", 
+    "download", "scopedSearch"
+  ],
+  "visualBrowser": true,
+  "browser": "pages",
   "categories": ["anime", "movies", "series"],
+  "color": "#FB7299",
+  "debug": true,
+  "appThemes": [
+    {
+      "id": "tema-susejlegend",
+      "name": {
+        "es": "Fondo SusejLegend",
+        "en": "SusejLegend Background"
+      },
+      "colors": {
+        "background": "#0E0E0E"
+      },
+      "background": {
+        "image": {
+          "asset": "fondo_principal",
+          "fit": "cover",
+          "dim": 0.4
+        }
+      }
+    }
+  ],
+  "assets": [
+    {
+      "id": "fondo_principal",
+      "path": "assets/fondo.jpg",
+      "sha256": "AQUI_EL_HASH",
+      "bytes": AQUI_LOS_BYTES
+    }
+  ],
   "settings": [
     {
-      "key": "sessdata",
-      "label": "Cookie SESSDATA",
-      "type": "password",
-      "hint": "Opcional. F12, Application, Cookies, SESSDATA"
+      "key": "region",
+      "label": "Versión",
+      "type": "select",
+      "default": "intl",
+      "options": [
+        { "value": "intl", "label": "Internacional" },
+        { "value": "china", "label": "China" }
+      ],
+      "hint": "China suele requerir VPN."
+    },
+    {
+      "key": "link_account",
+      "label": "Vincular cuenta (Navegador)",
+      "type": "action"
+    },
+    {
+      "key": "verify_account",
+      "label": "Verificar Cuenta",
+      "type": "action"
+    },
+    {
+      "key": "cookies_text",
+      "label": "Cookies completas (Texto)",
+      "type": "text",
+      "hint": "Se llena automáticamente al vincular la cuenta."
+    },
+    {
+      "key": "trakt_sync",
+      "label": "Sincronizar con Trakt",
+      "type": "toggle",
+      "default": true
     }
   ]
 }
