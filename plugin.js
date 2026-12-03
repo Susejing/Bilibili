@@ -1,4 +1,4 @@
-// Bilibili — plugin de Bilibili para Kino v1.6.3
+// Bilibili — plugin de Bilibili para Kino v1.6.4
 // Integración completa con login real unificado y WBI a prueba de fallos.
 
 const API = "https://api.bilibili.com";

@@ -1,12 +1,12 @@
 {
   "id": "bilibili",
   "name": "Bilibili",
-  "version": "1.6.3",
+  "version": "1.6.4",
   "apiVersion": 26,
   "entry": "plugin.js",
-  "description": "Bilibili con login real, WBI seguro, fondo personalizado y múltiples secciones.",
+  "description": "Bilibili con login real, WBI seguro, historial, favoritos y múltiples secciones.",
   "author": "Susejing",
-  "homepage": "https://github.com/Susejing/kino-plugin-bilibili",
+  "homepage": "https://github.com/Susejing/Bilibili",
   "hosts": [
     "api.bilibili.com",
     "www.bilibili.com",
@@ -20,42 +20,15 @@
   ],
   "streamHosts": "any",
   "capabilities": [
-    "search", "home", "browse", "episodes", "resolve", 
-    "subtitles", "segments", "tracking", "playlists", 
+    "search", "home", "browse", "episodes", "resolve",
+    "subtitles", "segments", "tracking", "playlists",
     "download", "scopedSearch"
   ],
   "visualBrowser": true,
   "browser": "pages",
   "categories": ["anime", "movies", "series"],
   "color": "#FB7299",
-  "debug": true,
-  "appThemes": [
-    {
-      "id": "tema-susejlegend",
-      "name": {
-        "es": "Fondo SusejLegend",
-        "en": "SusejLegend Background"
-      },
-      "colors": {
-        "background": "#0E0E0E"
-      },
-      "background": {
-        "image": {
-          "asset": "fondo_principal",
-          "fit": "cover",
-          "dim": 0.4
-        }
-      }
-    }
-  ],
-  "assets": [
-    {
-      "id": "fondo_principal",
-      "path": "assets/fondo.jpg",
-      "sha256": "AQUI_EL_HASH",
-      "bytes": AQUI_LOS_BYTES
-    }
-  ],
+  "debug": false,
   "settings": [
     {
       "key": "region",
@@ -86,7 +59,7 @@
     },
     {
       "key": "trakt_sync",
-      "label": "Sincronizar con Trakt",
+      "label": "Reportar progreso a Bilibili",
       "type": "toggle",
       "default": true
     }
