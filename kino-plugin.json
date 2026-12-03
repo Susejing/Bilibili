@@ -1,7 +1,7 @@
 {
   "id": "bilibili",
   "name": "Bilibili",
-  "version": "1.6.5",
+  "version": "1.6.6",
   "apiVersion": 26,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -19,17 +19,30 @@
     "*.akamaized.net",
     "aisubtitle.hdslb.com",
     "*.hdslb.com",
+    "*.bstarstatic.com",
     "passport.bilibili.com"
   ],
   "streamHosts": "any",
   "capabilities": [
-    "search", "home", "browse", "episodes", "resolve",
-    "subtitles", "segments", "tracking", "playlists",
-    "download", "scopedSearch"
+    "search",
+    "home",
+    "browse",
+    "episodes",
+    "resolve",
+    "subtitles",
+    "segments",
+    "tracking",
+    "playlists",
+    "download",
+    "scopedSearch"
   ],
   "visualBrowser": true,
   "browser": "pages",
-  "categories": ["anime", "movies", "series"],
+  "categories": [
+    "anime",
+    "movies",
+    "series"
+  ],
   "color": "#FB7299",
   "debug": false,
   "settings": [
@@ -39,8 +52,14 @@
       "type": "select",
       "default": "intl",
       "options": [
-        { "value": "intl", "label": "Internacional" },
-        { "value": "china", "label": "China" }
+        {
+          "value": "intl",
+          "label": "Internacional"
+        },
+        {
+          "value": "china",
+          "label": "China"
+        }
       ],
       "hint": "China suele requerir VPN."
     },
@@ -66,5 +85,12 @@
       "type": "toggle",
       "default": true
     }
-  ]
+  ],
+  "enhancements": {
+    "35": {
+      "capabilities": [
+        "homeWidget"
+      ]
+    }
+  }
 }

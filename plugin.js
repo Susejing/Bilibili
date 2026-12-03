@@ -1,8 +1,10 @@
-// Bilibili — plugin de Bilibili para Kino v1.6.5
+// Bilibili — plugin de Bilibili para Kino v1.6.6
 // Integración completa con login real unificado y WBI a prueba de fallos.
 // v1.6.5: icono del repo conectado en el manifiesto; track/segments al contrato real
 // de Kino (evento con posición y duración, sesión recordada en resolve); subtítulos
 // de China convertidos a VTT propio (apiVersion 25) porque "json" no es formato válido.
+// v1.6.6: widget de inicio (homeWidget vía enhancements["35"], Kino 0.9.94): hasta 6
+// títulos, Continuar viendo con sesión o Anime en tendencia; host de pósters bstarstatic.
 
 const API = "https://api.bilibili.com";
 const WEB = "https://www.bilibili.com";
@@ -906,6 +908,41 @@ export async function categories() {
     { id: "movies", name: t("Películas", "Movies") },
     { id: "series", name: t("Series", "Series") },
   ];
+}
+
+// ---------------------------------------------------------------------------
+// Widget de inicio (homeWidget, enhancements["35"], Kino 0.9.94+)
+// ---------------------------------------------------------------------------
+export async function widget() {
+  try {
+    let items = [];
+    let titulo = "";
+    if (sessdata()) {
+      try { items = await fetchHistory(); } catch (e) { items = []; }
+      if (items.length) titulo = t("Continuar viendo", "Continue watching");
+    }
+    if (!items.length) {
+      try { items = await destacadasCached(true); } catch (e) { items = []; }
+      if (items.length) titulo = t("Anime en tendencia", "Trending anime");
+    }
+    if (!items.length) return null;
+    const out = [];
+    for (const it of items) {
+      if (!it || !it.ref || !it.title || it.adult) continue;
+      const entry = {
+        title: String(it.title).replace(/\s+/g, " ").slice(0, 60),
+        ref: String(it.ref).slice(0, 4096),
+        kind: it.kind === "series" ? "series" : "movie",
+      };
+      const sub = it.overview ? String(it.overview).replace(/\s+/g, " ").trim().slice(0, 60) : "";
+      if (sub) entry.subtitle = sub;
+      if (it.poster) entry.image = String(it.poster).slice(0, 2048);
+      out.push(entry);
+      if (out.length >= 6) break;
+    }
+    if (!out.length) return null;
+    return { title: titulo.slice(0, 40) || "Bilibili", items: out };
+  } catch (e) { return null; }
 }
 
 // ---------------------------------------------------------------------------
