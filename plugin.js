@@ -1,10 +1,13 @@
-// Bilibili — plugin de Bilibili para Kino v1.6.6
+// Bilibili — plugin de Bilibili para Kino v1.7.0
 // Integración completa con login real unificado y WBI a prueba de fallos.
 // v1.6.5: icono del repo conectado en el manifiesto; track/segments al contrato real
 // de Kino (evento con posición y duración, sesión recordada en resolve); subtítulos
 // de China convertidos a VTT propio (apiVersion 25) porque "json" no es formato válido.
 // v1.6.6: widget de inicio (homeWidget vía enhancements["35"], Kino 0.9.94): hasta 6
 // títulos, Continuar viendo con sesión o Anime en tendencia; host de pósters bstarstatic.
+// v1.7.0: PANTALLA PROPIA (capability "screen", apiVersion 14): dos pestañas, Inicio
+// con carriles (Continuar viendo, Favoritos, Recomendados/Tendencia) y Cuenta con
+// sesión visible; la vista es pura y los datos se cargan en screenEvent("open").
 
 const API = "https://api.bilibili.com";
 const WEB = "https://www.bilibili.com";
@@ -908,6 +911,141 @@ export async function categories() {
     { id: "movies", name: t("Películas", "Movies") },
     { id: "series", name: t("Series", "Series") },
   ];
+}
+
+// ---------------------------------------------------------------------------
+// Pantalla propia (capability "screen", apiVersion 14)
+// ---------------------------------------------------------------------------
+function aKinoItem(it) {
+  if (!it || !it.ref || !it.title) return null;
+  const idLimpio = String(it.id != null ? it.id : it.ref).replace(/[^A-Za-z0-9._~-]/g, "_").replace(/^_+|_+$/g, "").slice(0, 120);
+  if (!idLimpio) return null;
+  const out = {
+    id: idLimpio,
+    ref: String(it.ref).slice(0, 4096),
+    title: String(it.title).replace(/\s+/g, " ").trim().slice(0, 200),
+    kind: it.kind === "series" ? "series" : "movie",
+  };
+  if (it.poster) out.poster = String(it.poster).slice(0, 2048);
+  if (it.overview) out.overview = String(it.overview).replace(/\s+/g, " ").trim().slice(0, 120);
+  return out;
+}
+
+function aListaKino(items, tope) {
+  const out = [], vistos = new Set();
+  for (const it of items || []) {
+    const k = aKinoItem(it);
+    if (k && !vistos.has(k.ref)) { vistos.add(k.ref); out.push(k); }
+    if (out.length >= (tope || 18)) break;
+  }
+  return out;
+}
+
+async function cuentaInfo() {
+  if (!sessdata()) return null;
+  try {
+    const data = await getJson(API + "/x/web-interface/nav");
+    if (data.data && data.data.isLogin) {
+      return {
+        uname: cleanTitle(data.data.uname) || "?",
+        mid: String(data.data.mid || ""),
+        nivel: (data.data.level_info && data.data.level_info.current_level) || "?",
+      };
+    }
+  } catch (e) {}
+  return null;
+}
+
+async function pantallaDatos() {
+  const intl = mode() !== "china";
+  const [hist, favs, recs, user] = await Promise.all([
+    fetchHistory().catch(() => []),
+    fetchFavorites().catch(() => []),
+    (intl ? destacadasCached(true) : fetchRecommended()).catch(() => []),
+    cuentaInfo().catch(() => null),
+  ]);
+  return {
+    user,
+    historial: aListaKino(hist, 18),
+    favoritos: aListaKino(favs, 18),
+    recomendados: aListaKino(recs, 18),
+    recsIntl: intl,
+  };
+}
+
+export function screen(ctx) {
+  const s = (ctx && ctx.state) || {};
+  const d = s.data;
+  const tab = s.tab === "cuenta" ? "cuenta" : "inicio";
+  const lang = (ctx && ctx.lang) === "en" ? "en" : "es";
+  const L = (es, en) => (lang === "en" ? en : es);
+
+  const cuerpo = [];
+  if (!d) {
+    cuerpo.push({ type: "Skeleton", shape: "block", lines: 2 });
+    cuerpo.push({ type: "Skeleton", shape: "block", lines: 2 });
+    cuerpo.push({ type: "Skeleton", shape: "block", lines: 2 });
+  } else if (tab === "cuenta") {
+    if (d.user) {
+      cuerpo.push({ type: "Text", text: d.user.uname, style: "h4" });
+      cuerpo.push({ type: "Text", text: L("UID " + d.user.mid + " · Nivel " + d.user.nivel, "UID " + d.user.mid + " · Level " + d.user.nivel), style: "caption" });
+      cuerpo.push({ type: "TextButton", labelText: L("Actualizar", "Refresh"), icon: "refresh", onPressed: "cuenta" });
+    } else {
+      cuerpo.push({ type: "emptyState", title: L("Sin sesión", "No session"), text: L("Vincula tu cuenta en Ajustes ▸ Bilibili para ver tu historial y tus favoritos aquí.", "Link your account in Settings ▸ Bilibili to see your history and favorites here."), icon: "person" });
+    }
+  } else {
+    let rails = 0;
+    if (d.historial.length) { cuerpo.push({ type: "titleRail", title: L("Continuar viendo", "Continue watching"), items: d.historial, key: "rail-h" }); rails++; }
+    if (d.favoritos.length) { cuerpo.push({ type: "titleRail", title: L("Favoritos", "Favorites"), items: d.favoritos, key: "rail-f" }); rails++; }
+    if (d.recomendados.length) {
+      cuerpo.push({ type: "titleRail", title: d.recsIntl ? L("Anime en tendencia", "Trending anime") : L("Recomendados", "Recommended"), items: d.recomendados, key: "rail-r" });
+      rails++;
+    }
+    if (!rails) {
+      cuerpo.push({ type: "emptyState", title: L("Nada por aquí todavía", "Nothing here yet"), text: L("Vincula tu cuenta en Ajustes o mira algo primero.", "Link your account in Settings or watch something first."), icon: "info" });
+    }
+    cuerpo.push({ type: "TextButton", labelText: L("Recargar", "Reload"), icon: "refresh", onPressed: "recargar" });
+  }
+
+  return {
+    type: "Scaffold",
+    appBar: {
+      type: "AppBar",
+      title: "Bilibili",
+      mergeWithKinoBar: true,
+      dense: true,
+      leading: { type: "IconButton", icon: "close", onPressed: { close: true } },
+    },
+    body: { type: "SingleChildScrollView", children: [ { type: "Column", gap: 12, padding: { bottom: 16 }, children: cuerpo } ] },
+    bottomNavigationBar: {
+      type: "NavigationBar",
+      items: [
+        { key: "inicio", icon: "home", label: L("Inicio", "Home") },
+        { key: "cuenta", icon: "person", label: L("Cuenta", "Account") },
+      ],
+      value: tab,
+      onChanged: "tab",
+    },
+  };
+}
+
+export async function screenEvent(ev) {
+  const e = ev || {};
+  if (e.name === "tab") {
+    return { state: { tab: e.value === "cuenta" ? "cuenta" : "inicio" } };
+  }
+  if (e.name === "open" || e.name === "recargar" || e.name === "cuenta") {
+    try {
+      const data = await pantallaDatos();
+      return { state: { data } };
+    } catch (err) {
+      return {
+        state: { data: { user: null, historial: [], favoritos: [], recomendados: [], recsIntl: mode() !== "china" } },
+        toast: { text: t("No se pudo cargar.", "Could not load."), role: "error" },
+      };
+    }
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------

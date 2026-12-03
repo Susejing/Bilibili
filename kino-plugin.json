@@ -1,7 +1,7 @@
 {
   "id": "bilibili",
   "name": "Bilibili",
-  "version": "1.6.6",
+  "version": "1.7.0",
   "apiVersion": 26,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -34,7 +34,8 @@
     "tracking",
     "playlists",
     "download",
-    "scopedSearch"
+    "scopedSearch",
+    "screen"
   ],
   "visualBrowser": true,
   "browser": "pages",
@@ -92,5 +93,11 @@
         "homeWidget"
       ]
     }
+  },
+  "screen": {
+    "label": "Bilibili",
+    "labelEn": "Bilibili",
+    "icon": "tv",
+    "menuOpens": "screen"
   }
 }
