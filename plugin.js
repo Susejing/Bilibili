@@ -1,4 +1,4 @@
-// Bilibili — plugin de Bilibili para Kino v1.7.1
+// Bilibili — plugin de Bilibili para Kino v1.7.2
 // Integración completa con login real unificado y WBI a prueba de fallos.
 // v1.6.5: icono del repo conectado en el manifiesto; track/segments al contrato real
 // de Kino (evento con posición y duración, sesión recordada en resolve); subtítulos
@@ -11,6 +11,9 @@
 // v1.7.1: DIAGNÓSTICO visible en Cuenta (región, sesión y estado de cada fuente con
 // su código de error) para cazar la falla del Inicio vacío y del buscador desde el
 // teléfono; tendencia de la pantalla con 12 palabras clave para no pasarse de tiempo.
+// v1.7.2: el Inicio ya no exige sesión en modo China: sin cookie (o si el feed viene
+// vacío) cae al ranking público (el mismo que usaba el Inicio viejo); la búsqueda
+// China deja constancia de su último error en el diagnóstico de Cuenta.
 
 const API = "https://api.bilibili.com";
 const WEB = "https://www.bilibili.com";
@@ -331,6 +334,7 @@ export async function action(key) {
 
 // Diagnóstico: las fuentes registran aquí su último error para la pantalla
 const DIAG = {};
+const BUSQUEDA_DIAG = { ultima: null }; // último error de la búsqueda China (persistente entre aperturas de la pantalla)
 function diagDe(e) {
   return (e && e.code ? String(e.code) : "?") + (e && e.userMessage ? " (" + String(e.userMessage).slice(0, 60) + ")" : "");
 }
@@ -378,6 +382,15 @@ async function fetchRecommended() {
   } catch (e) { DIAG.recomendados = diagDe(e); return []; }
 }
 
+// Ranking público (Populares): no pide sesión, es el que usaba el Inicio viejo.
+async function rankingPopulares() {
+  try {
+    const data = await getJson(API + "/x/web-interface/ranking/v2?rid=0&type=all");
+    const list = (data.data && data.data.list) || [];
+    return list.map((v) => toVideoItem(v)).filter((i) => i && i.ref);
+  } catch (e) { DIAG.ranking = diagDe(e); return []; }
+}
+
 // ---------------------------------------------------------------------------
 // Búsqueda China (Multi-página)
 // ---------------------------------------------------------------------------
@@ -390,13 +403,14 @@ async function cnSearch(q) {
     try {
       const data = await getJson(url);
       const list = data.data?.result || [];
+      if (page === 1) BUSQUEDA_DIAG.ultima = null;
       for (const v of list) {
         const item = toVideoItem(v);
         item.title = item.title.replace(/<\/?em[^>]*>/g, "");
         if (item.ref && !seen.has(item.ref)) { seen.add(item.ref); allItems.push(item); }
       }
       if (list.length < 20) break;
-    } catch (e) { break; }
+    } catch (e) { if (!BUSQUEDA_DIAG.ultima) BUSQUEDA_DIAG.ultima = "página " + page + ": " + diagDe(e); break; }
   }
   return allItems;
 }
@@ -988,10 +1002,21 @@ async function pantallaDatos() {
   const [hist, favs, recs, user] = await Promise.all([
     toma("historial", fetchHistory),
     toma("favoritos", fetchFavorites),
-    toma(intl ? "tendencia" : "recomendados", () => (intl ? destacadasCached(true, 12) : fetchRecommended())),
+    toma(intl ? "tendencia" : "recomendados", async () => {
+      if (intl) return destacadasCached(true, 12);
+      if (sessdata()) {
+        const feed = await fetchRecommended();
+        if (feed.length) return feed;
+        diag.push("recomendados: feed vacío, probando ranking público");
+      } else {
+        diag.push("recomendados: sin sesión, usando ranking público");
+      }
+      return rankingPopulares();
+    }),
     cuentaInfo,
   ]);
   diag.push("sesion: " + (sessdata() ? (user ? "ok" : "cookie sin validar") : "sin cookie"));
+  if (BUSQUEDA_DIAG.ultima) diag.push("busqueda(última): ERROR " + BUSQUEDA_DIAG.ultima);
   for (const k of Object.keys(DIAG)) diag.push(k + ": ERROR " + DIAG[k]);
   return {
     user: Array.isArray(user) ? null : user,
