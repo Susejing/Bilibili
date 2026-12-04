@@ -1,4 +1,4 @@
-// Bilibili — plugin de Bilibili para Kino v1.7.2
+// Bilibili — plugin de Bilibili para Kino v1.7.3
 // Integración completa con login real unificado y WBI a prueba de fallos.
 // v1.6.5: icono del repo conectado en el manifiesto; track/segments al contrato real
 // de Kino (evento con posición y duración, sesión recordada en resolve); subtítulos
@@ -14,6 +14,11 @@
 // v1.7.2: el Inicio ya no exige sesión en modo China: sin cookie (o si el feed viene
 // vacío) cae al ranking público (el mismo que usaba el Inicio viejo); la búsqueda
 // China deja constancia de su último error en el diagnóstico de Cuenta.
+// v1.7.3: MD5 PURO EN JS de vuelta (el subtle.digest("MD5") del teléfono no existe:
+// sin él la firma WBI callaba y search/type rechazaba; el ranking sí servía porque
+// no exige w_rid); búsqueda con respaldos (search/type -> all/v2 -> internacional) y
+// estado visible en Cuenta; la pantalla suma las secciones del Inicio viejo (Anime,
+// Donghua, Cine, Doramas, AMV, Juegos/Galgames) como carriles.
 
 const API = "https://api.bilibili.com";
 const WEB = "https://www.bilibili.com";
@@ -145,12 +150,50 @@ async function getWbiKeys() {
   return null;
 }
 
+// MD5 puro en JS: el sandbox del teléfono NO soporta crypto.subtle.digest("MD5")
+// (WebCrypto de Chrome solo tiene SHA). Sin esta implementación propia la firma
+// WBI calla y search/type rechaza la petición (el ranking, que no exige w_rid,
+// sí servía: por eso el buscador moría y el Inicio no).
+const MD5_K = [];
+for (let i = 0; i < 64; i++) MD5_K.push(Math.floor(Math.abs(Math.sin(i + 1)) * 4294967296));
+const MD5_S = [7,12,17,22,7,12,17,22,7,12,17,22,7,12,17,22,5,9,14,20,5,9,14,20,5,9,14,20,5,9,14,20,4,11,16,23,4,11,16,23,4,11,16,23,4,11,16,23,6,10,15,21,6,10,15,21,6,10,15,21,6,10,15,21];
+
+function md5Hex(str) {
+  const bytes = new TextEncoder().encode(str);
+  const bitLen = bytes.length * 8;
+  const padded = new Uint8Array(((((bytes.length + 8) >> 6) + 1) << 6));
+  padded.set(bytes);
+  padded[bytes.length] = 0x80;
+  const dv = new DataView(padded.buffer);
+  dv.setUint32(padded.length - 8, bitLen >>> 0, true);
+  dv.setUint32(padded.length - 4, Math.floor(bitLen / 4294967296), true);
+  let a0 = 1732584193, b0 = -271733879, c0 = -1732584194, d0 = 271733878;
+  const M = new Int32Array(16);
+  for (let off = 0; off < padded.length; off += 64) {
+    for (let i = 0; i < 16; i++) M[i] = dv.getInt32(off + i * 4, true);
+    let A = a0, B = b0, C = c0, D = d0;
+    for (let i = 0; i < 64; i++) {
+      let F, g;
+      if (i < 16) { F = (B & C) | (~B & D); g = i; }
+      else if (i < 32) { F = (D & B) | (~D & C); g = (5 * i + 1) % 16; }
+      else if (i < 48) { F = B ^ C ^ D; g = (3 * i + 5) % 16; }
+      else { F = C ^ (B | ~D); g = (7 * i) % 16; }
+      F = (F + A + MD5_K[i] + M[g]) | 0;
+      A = D; D = C; C = B;
+      B = (B + ((F << MD5_S[i]) | (F >>> (32 - MD5_S[i])))) | 0;
+    }
+    a0 = (a0 + A) | 0; b0 = (b0 + B) | 0; c0 = (c0 + C) | 0; d0 = (d0 + D) | 0;
+  }
+  const out = new Uint8Array(16);
+  const odv = new DataView(out.buffer);
+  odv.setInt32(0, a0, true); odv.setInt32(4, b0, true); odv.setInt32(8, c0, true); odv.setInt32(12, d0, true);
+  let hex = "";
+  for (let i = 0; i < 16; i++) hex += out[i].toString(16).padStart(2, "0");
+  return hex;
+}
+
 async function md5(str) {
-  if (!crypto || !crypto.subtle) throw new Error("crypto.subtle no soportado");
-  const msgBuffer = new TextEncoder().encode(str);
-  const hashBuffer = await crypto.subtle.digest("MD5", msgBuffer);
-  const hashArray = Array.from(new Uint8Array(hashBuffer));
-  return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
+  return md5Hex(str);
 }
 
 async function signWbi(url) {
@@ -387,15 +430,37 @@ async function rankingPopulares() {
   try {
     const data = await getJson(API + "/x/web-interface/ranking/v2?rid=0&type=all");
     const list = (data.data && data.data.list) || [];
-    return list.map((v) => toVideoItem(v)).filter((i) => i && i.ref);
+    return list.map((v) => { const it = toVideoItem(v); delete it.overview; return it; }).filter((i) => i && i.ref);
   } catch (e) { DIAG.ranking = diagDe(e); return []; }
+}
+
+// Secciones del Inicio viejo, como carriles de la pantalla (modo China, sin sesión también).
+const SECCIONES_CN = [
+  { rid: 13, titulo: "🌸 Anime (Bangumi)" },
+  { rid: 168, titulo: "🐉 Donghua (Animación China)" },
+  { rid: 23, titulo: "🎬 Cine y Películas" },
+  { rid: 11, titulo: "📺 Doramas y Series" },
+  { rid: 1, titulo: "🎵 AMV y MAD" },
+  { rid: 4, titulo: "🎮 Juegos y Galgames" },
+];
+
+async function fetchSeccionesChina() {
+  const res = await Promise.all(SECCIONES_CN.map(async (s) => {
+    try {
+      const data = await getJson(API + "/x/web-interface/ranking/v2?rid=" + s.rid + "&type=all");
+      const list = (data.data && data.data.list) || [];
+      const items = list.map((v) => { const it = toVideoItem(v); delete it.overview; return it; }).filter((i) => i && i.ref);
+      return { titulo: s.titulo, items };
+    } catch (e) { DIAG["ranking " + s.rid] = diagDe(e); return { titulo: s.titulo, items: [] }; }
+  }));
+  return res.filter((s) => s.items.length);
 }
 
 // ---------------------------------------------------------------------------
 // Búsqueda China (Multi-página)
 // ---------------------------------------------------------------------------
 
-async function cnSearch(q) {
+async function cnSearchType(q) {
   let allItems = [];
   const seen = new Set();
   for (let page = 1; page <= 4; page++) {
@@ -413,6 +478,38 @@ async function cnSearch(q) {
     } catch (e) { if (!BUSQUEDA_DIAG.ultima) BUSQUEDA_DIAG.ultima = "página " + page + ": " + diagDe(e); break; }
   }
   return allItems;
+}
+
+// Respaldo: búsqueda global de China (módulos por tipo).
+async function cnSearchAllV2(q) {
+  try {
+    const data = await getJson(API + "/x/web-interface/search/all/v2?keyword=" + encodeURIComponent(q));
+    const out = [];
+    const seen = new Set();
+    for (const mod of ((data.data && data.data.result) || [])) {
+      if (mod.result_type !== "video") continue;
+      for (const v of (mod.data || [])) {
+        const item = toVideoItem(v);
+        item.title = item.title.replace(/<\/?em[^>]*>/g, "");
+        if (item.ref && !seen.has(item.ref)) { seen.add(item.ref); out.push(item); }
+      }
+    }
+    return out;
+  } catch (e) { if (!BUSQUEDA_DIAG.ultima) BUSQUEDA_DIAG.ultima = "all/v2: " + diagDe(e); return []; }
+}
+
+// Búsqueda China con cadena de respaldos: search/type -> all/v2 -> internacional.
+async function cnSearch(q) {
+  const porTipo = await cnSearchType(q);
+  if (porTipo.length) { BUSQUEDA_DIAG.ultima = null; BUSQUEDA_DIAG.info = "ok " + porTipo.length + " items (search/type)"; return porTipo; }
+  const porTodo = await cnSearchAllV2(q);
+  if (porTodo.length) { BUSQUEDA_DIAG.ultima = null; BUSQUEDA_DIAG.info = "ok " + porTodo.length + " items (all/v2)"; return porTodo; }
+  try {
+    const porIntl = await intlSearch(q, null);
+    const items = Array.isArray(porIntl) ? porIntl : (porIntl.items || []);
+    if (items.length) { BUSQUEDA_DIAG.ultima = null; BUSQUEDA_DIAG.info = "ok " + items.length + " items (intl)"; }
+    return items;
+  } catch (e) { if (!BUSQUEDA_DIAG.ultima) BUSQUEDA_DIAG.ultima = "intl: " + diagDe(e); return []; }
 }
 
 export async function scopedSearch(query, scope) {
@@ -999,7 +1096,7 @@ async function pantallaDatos() {
       return [];
     }
   };
-  const [hist, favs, recs, user] = await Promise.all([
+  const [hist, favs, recs, user, secciones] = await Promise.all([
     toma("historial", fetchHistory),
     toma("favoritos", fetchFavorites),
     toma(intl ? "tendencia" : "recomendados", async () => {
@@ -1014,9 +1111,11 @@ async function pantallaDatos() {
       return rankingPopulares();
     }),
     cuentaInfo,
+    intl ? Promise.resolve([]) : fetchSeccionesChina().catch(() => []),
   ]);
   diag.push("sesion: " + (sessdata() ? (user ? "ok" : "cookie sin validar") : "sin cookie"));
   if (BUSQUEDA_DIAG.ultima) diag.push("busqueda(última): ERROR " + BUSQUEDA_DIAG.ultima);
+  else if (BUSQUEDA_DIAG.info) diag.push("busqueda(última): " + BUSQUEDA_DIAG.info);
   for (const k of Object.keys(DIAG)) diag.push(k + ": ERROR " + DIAG[k]);
   return {
     user: Array.isArray(user) ? null : user,
@@ -1024,6 +1123,8 @@ async function pantallaDatos() {
     favoritos: aListaKino(favs, 18),
     recomendados: aListaKino(recs, 18),
     recsIntl: intl,
+    recsRanking: !intl,
+    secciones: (secciones || []).map((s) => ({ titulo: s.titulo, items: aListaKino(s.items, 12) })),
     diag,
     region: intl ? "intl" : "china",
     sesion: !!sessdata(),
@@ -1061,9 +1162,15 @@ export function screen(ctx) {
     if (d.historial.length) { cuerpo.push({ type: "titleRail", title: L("Continuar viendo", "Continue watching"), items: d.historial, key: "rail-h" }); rails++; }
     if (d.favoritos.length) { cuerpo.push({ type: "titleRail", title: L("Favoritos", "Favorites"), items: d.favoritos, key: "rail-f" }); rails++; }
     if (d.recomendados.length) {
-      cuerpo.push({ type: "titleRail", title: d.recsIntl ? L("Anime en tendencia", "Trending anime") : L("Recomendados", "Recommended"), items: d.recomendados, key: "rail-r" });
+      const titulo = d.recsIntl ? L("Anime en tendencia", "Trending anime") : (d.recsRanking ? L("🔥 Populares", "🔥 Popular") : L("Recomendados", "Recommended"));
+      cuerpo.push({ type: "titleRail", title: titulo, items: d.recomendados, key: "rail-r" });
       rails++;
     }
+    (d.secciones || []).forEach((s, idx) => {
+      if (!s.items || !s.items.length) return;
+      cuerpo.push({ type: "titleRail", title: s.titulo, items: s.items, key: "rail-s" + idx });
+      rails++;
+    });
     if (!rails) {
       cuerpo.push({ type: "emptyState", title: L("Nada por aquí todavía", "Nothing here yet"), text: L("Vincula tu cuenta en Ajustes o mira algo primero.", "Link your account in Settings or watch something first."), icon: "info" });
     }

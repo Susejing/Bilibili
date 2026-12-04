@@ -1,7 +1,7 @@
 {
   "id": "bilibili",
   "name": "Bilibili",
-  "version": "1.7.2",
+  "version": "1.7.3",
   "apiVersion": 26,
   "entry": "plugin.js",
   "icon": "icon.png",
