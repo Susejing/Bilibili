@@ -1,4 +1,4 @@
-// Bilibili — plugin de Bilibili para Kino v1.7.0
+// Bilibili — plugin de Bilibili para Kino v1.7.1
 // Integración completa con login real unificado y WBI a prueba de fallos.
 // v1.6.5: icono del repo conectado en el manifiesto; track/segments al contrato real
 // de Kino (evento con posición y duración, sesión recordada en resolve); subtítulos
@@ -8,6 +8,9 @@
 // v1.7.0: PANTALLA PROPIA (capability "screen", apiVersion 14): dos pestañas, Inicio
 // con carriles (Continuar viendo, Favoritos, Recomendados/Tendencia) y Cuenta con
 // sesión visible; la vista es pura y los datos se cargan en screenEvent("open").
+// v1.7.1: DIAGNÓSTICO visible en Cuenta (región, sesión y estado de cada fuente con
+// su código de error) para cazar la falla del Inicio vacío y del buscador desde el
+// teléfono; tendencia de la pantalla con 12 palabras clave para no pasarse de tiempo.
 
 const API = "https://api.bilibili.com";
 const WEB = "https://www.bilibili.com";
@@ -326,6 +329,12 @@ export async function action(key) {
 // Contenido de Usuario (Historial, Favoritos, Recomendados)
 // ---------------------------------------------------------------------------
 
+// Diagnóstico: las fuentes registran aquí su último error para la pantalla
+const DIAG = {};
+function diagDe(e) {
+  return (e && e.code ? String(e.code) : "?") + (e && e.userMessage ? " (" + String(e.userMessage).slice(0, 60) + ")" : "");
+}
+
 async function fetchHistory() {
   if (!sessdata()) return [];
   try {
@@ -338,7 +347,7 @@ async function fetchHistory() {
         kind: "movie", poster: posterUrl(v.cover), overview: t("Visto recientemente · ", "Watched recently · ") + cleanTitle(v.long_title),
       };
     }).filter((i) => i.ref);
-  } catch (e) { return []; }
+  } catch (e) { DIAG.historial = diagDe(e); return []; }
 }
 
 async function fetchFavorites() {
@@ -354,7 +363,7 @@ async function fetchFavorites() {
       id: v.bvid || v.id, ref: v.bvid || ("av" + v.id), title: cleanTitle(v.title),
       kind: "movie", poster: posterUrl(v.cover), overview: t("De tu colección: ", "From collection: ") + folders[0].title,
     })).filter((i) => i.ref);
-  } catch (e) { return []; }
+  } catch (e) { DIAG.favoritos = diagDe(e); return []; }
 }
 
 async function fetchRecommended() {
@@ -366,7 +375,7 @@ async function fetchRecommended() {
       id: v.bvid || v.id, ref: v.bvid || ("av" + v.id), title: cleanTitle(v.title),
       kind: "movie", poster: posterUrl(v.pic), overview: v.owner ? t("Por ", "By ") + cleanTitle(v.owner.name) : "",
     })).filter((i) => i.ref);
-  } catch (e) { return []; }
+  } catch (e) { DIAG.recomendados = diagDe(e); return []; }
 }
 
 // ---------------------------------------------------------------------------
@@ -737,9 +746,10 @@ const HOME_KEYWORDS = [
   "Qi Refining for 3000 Years", "Carp Reborn", "A World Worth Protecting", "Rakshasa Street", "Spirits In Chinese Brushes", "The Invincible", "God Troubles Me", "Cinderella Chef", "The Eternal Strife", "The Story of Fengzhi Senla", "Master of the Star Spring",
 ];
 
-async function destacadasAll() {
+async function destacadasAll(cuantas) {
   const out = [], seen = new Set();
-  const responses = await Promise.all(HOME_KEYWORDS.map(kw => intlSearch(kw, null).catch(() => null)));
+  const kws = (cuantas ? HOME_KEYWORDS.slice(0, cuantas) : HOME_KEYWORDS);
+  const responses = await Promise.all(kws.map(kw => intlSearch(kw, null).catch(() => null)));
   for (const res of responses) {
     if (!res) continue;
     const items = Array.isArray(res) ? res : res.items || [];
@@ -752,11 +762,11 @@ async function destacadasAll() {
   return out;
 }
 
-async function destacadasCached(allowNet) {
+async function destacadasCached(allowNet, cuantasKw) {
   const cached = readCache("cache:destacadas2");
   if (cached?.length) return cached;
   if (!allowNet) return [];
-  const items = await destacadasAll();
+  const items = await destacadasAll(cuantasKw);
   if (items.length) writeCache("cache:destacadas2", items, 120);
   return items;
 }
@@ -951,25 +961,47 @@ async function cuentaInfo() {
         mid: String(data.data.mid || ""),
         nivel: (data.data.level_info && data.data.level_info.current_level) || "?",
       };
-    }
-  } catch (e) {}
+    } else { DIAG.sesion = "no login"; }
+  } catch (e) { DIAG.sesion = diagDe(e); }
   return null;
 }
 
 async function pantallaDatos() {
   const intl = mode() !== "china";
+  for (const k of Object.keys(DIAG)) delete DIAG[k];
+  const diag = [];
+  const toma = async (nombre, fn) => {
+    try {
+      const r = await fn();
+      if (Array.isArray(r)) {
+        const sinSesion = (nombre === "historial" || nombre === "favoritos") && !sessdata();
+        diag.push(nombre + ": " + (r.length ? String(r.length) + " items" : (sinSesion ? "0 (sin sesión)" : "0 (vacío)")));
+      } else {
+        diag.push(nombre + ": " + (r ? "ok" : "nulo"));
+      }
+      return r;
+    } catch (e) {
+      diag.push(nombre + ": ERROR " + diagDe(e));
+      return [];
+    }
+  };
   const [hist, favs, recs, user] = await Promise.all([
-    fetchHistory().catch(() => []),
-    fetchFavorites().catch(() => []),
-    (intl ? destacadasCached(true) : fetchRecommended()).catch(() => []),
-    cuentaInfo().catch(() => null),
+    toma("historial", fetchHistory),
+    toma("favoritos", fetchFavorites),
+    toma(intl ? "tendencia" : "recomendados", () => (intl ? destacadasCached(true, 12) : fetchRecommended())),
+    cuentaInfo,
   ]);
+  diag.push("sesion: " + (sessdata() ? (user ? "ok" : "cookie sin validar") : "sin cookie"));
+  for (const k of Object.keys(DIAG)) diag.push(k + ": ERROR " + DIAG[k]);
   return {
-    user,
+    user: Array.isArray(user) ? null : user,
     historial: aListaKino(hist, 18),
     favoritos: aListaKino(favs, 18),
     recomendados: aListaKino(recs, 18),
     recsIntl: intl,
+    diag,
+    region: intl ? "intl" : "china",
+    sesion: !!sessdata(),
   };
 }
 
@@ -992,6 +1024,12 @@ export function screen(ctx) {
       cuerpo.push({ type: "TextButton", labelText: L("Actualizar", "Refresh"), icon: "refresh", onPressed: "cuenta" });
     } else {
       cuerpo.push({ type: "emptyState", title: L("Sin sesión", "No session"), text: L("Vincula tu cuenta en Ajustes ▸ Bilibili para ver tu historial y tus favoritos aquí.", "Link your account in Settings ▸ Bilibili to see your history and favorites here."), icon: "person" });
+    }
+    const diagLineas = [];
+    diagLineas.push(L("Región: ", "Region: ") + (d.region || "?") + " · " + L("sesión: ", "session: ") + (d.sesion ? "sí" : "no"));
+    for (const linea of (d.diag || [])) diagLineas.push(linea);
+    for (const linea of diagLineas) {
+      cuerpo.push({ type: "Text", text: linea.slice(0, 200), style: "caption" });
     }
   } else {
     let rails = 0;
