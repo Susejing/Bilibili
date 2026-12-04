@@ -1,4 +1,4 @@
-// Bilibili — plugin de Bilibili para Kino v1.7.3
+// Bilibili — plugin de Bilibili para Kino v1.7.4
 // Integración completa con login real unificado y WBI a prueba de fallos.
 // v1.6.5: icono del repo conectado en el manifiesto; track/segments al contrato real
 // de Kino (evento con posición y duración, sesión recordada en resolve); subtítulos
@@ -19,6 +19,8 @@
 // no exige w_rid); búsqueda con respaldos (search/type -> all/v2 -> internacional) y
 // estado visible en Cuenta; la pantalla suma las secciones del Inicio viejo (Anime,
 // Donghua, Cine, Doramas, AMV, Juegos/Galgames) como carriles.
+// v1.7.4: la pantalla deja de dibujar su propia AppBar (quedaba una barra repetida
+// debajo de la barra nativa de Kino); el cuerpo va directo en el Scaffold.
 
 const API = "https://api.bilibili.com";
 const WEB = "https://www.bilibili.com";
@@ -1179,13 +1181,6 @@ export function screen(ctx) {
 
   return {
     type: "Scaffold",
-    appBar: {
-      type: "AppBar",
-      title: "Bilibili",
-      mergeWithKinoBar: true,
-      dense: true,
-      leading: { type: "IconButton", icon: "close", onPressed: { close: true } },
-    },
     body: { type: "SingleChildScrollView", children: [ { type: "Column", gap: 12, padding: { bottom: 16 }, children: cuerpo } ] },
     bottomNavigationBar: {
       type: "NavigationBar",
