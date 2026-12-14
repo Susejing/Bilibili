@@ -1,4 +1,3 @@
-// Bilibili — plugin de Bilibili para Kino v1.7.4
 // Integración completa con login real unificado y WBI a prueba de fallos.
 // v1.6.5: icono del repo conectado en el manifiesto; track/segments al contrato real
 // de Kino (evento con posición y duración, sesión recordada en resolve); subtítulos

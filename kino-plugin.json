@@ -1,7 +1,7 @@
 {
   "id": "bilibili",
   "name": "Bilibili",
-  "version": "1.7.4",
+  "version": "1.7.5",
   "apiVersion": 26,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -99,5 +99,9 @@
     "labelEn": "Bilibili",
     "icon": "tv",
     "menuOpens": "screen"
+  },
+  "signature": {
+    "authorKey": "be399eb52081ebfee672d8dc768ee2ddb3c141a0fd55f8238c8c2290add57e7a",
+    "value": "3c47eb65955f31b3bda9bc956d45ae7886972a655af6671347dc3814341f9c8a8a49ed86bc5f73f0e8ce31291296f6a5f36fed447f6e25171d86f05b72f4df01"
   }
 }
