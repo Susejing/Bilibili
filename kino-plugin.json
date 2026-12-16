@@ -5,7 +5,7 @@
   "apiVersion": 26,
   "entry": "plugin.js",
   "icon": "icon.png",
-  "description": "Bilibili con login real, WBI seguro, historial, favoritos y múltiples secciones.",
+  "description": "¡Lleva el universo de Bilibili directamente a Kinoverse! Explora y disfruta de una gran variedad de videos, anime, contenido asiático, entretenimiento y mucho más desde una sola plataforma. Descubre nuevos contenidos y accede a tus videos favoritos con una experiencia integrada en Kino. ¡Todo Bilibili al alcance de un clic!",
   "author": "Susejing",
   "homepage": "https://github.com/Susejing/Bilibili",
   "hosts": [
